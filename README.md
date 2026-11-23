@@ -29,7 +29,7 @@ The goal is to segment the root canals of the lower first molars (36/46) automat
 
 ## Approach
 
-Public CBCT data sets are not used to learn the canals (their voxels are 4× coarser than 75 µm; they could only help to locate the tooth, see `docs/PROYECTO.md` §8). Labels come from µCT and the network learns on CBCT-like images:
+Public CBCT data sets are not used to learn the canals (their voxels are 4× coarser than 75 µm). Pulpy3D and ToothFairy3 are explicitly not used; existing tooth-detection tools may only help to find tooth 36/46 (see `docs/PROYECTO.md` §8). Labels come from µCT and the network learns on CBCT-like images:
 
 1. **Labels from µCT.** Each µCT volume is intensity-normalised and its canal is obtained by thresholding.
 2. **Simulated CBCT.** Each µCT is degraded to look like a 75 µm CBCT (resolution, blur, noise, contrast). Since the simulated image is derived from the µCT, **the label is already aligned and no registration is needed**.
@@ -143,7 +143,7 @@ The script refuses to overwrite a result folder that already has separated label
 - [x] CBCT simulator at 75 µm, calibrated on one real CBCT (`analysis/microct/calibrate_cbct.py`, `simulate_cbct.py`)
 - [x] Geometric measurements on the µCT canals (length, curvature, angles, diameters), validated with artificial canals
 - [x] Training scaffolding for the simulated data (assembly tests only, no real training yet)
-- [ ] Simulator with neighbouring teeth, bone and artefacts; tooth localisation (36/46) so that only that tooth's canals are segmented
+- [ ] Simulator with neighbouring teeth, bone and artefacts; integration in 3D Slicer: automatic tooth detection and marking, the dentist picks 36 or 46, only that tooth's canals are segmented and measured
 - [ ] Train and evaluate on real CBCT; measurements on the predicted canals
 
 ## References and acknowledgements
