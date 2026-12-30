@@ -67,7 +67,7 @@ def medir_rama(vol, edt3, v, P0, a, z_top_mm):
     cols["d_edt_mm"] = perf["d_edt_mm"]
     cuerda = float(np.linalg.norm(Q[-1] - Q[0]))
     sch = cm.angulo_schneider_3d(Q, L / (n - 1), tol_mm=a.tol_mm)
-    pru = cm.radio_pruett_3d(Q, L / (n - 1), tol_mm=a.tol_mm)
+    pru = cm.curvas_pruett_3d(Q, L / (n - 1), tol_mm=a.tol_mm)
     giro, s_giro = cm.giro_maximo(Q, L / (n - 1), Dk_mm=a.Dk_mm)
     incl = cm.angulo_entre(Q[-1] - Q[0], np.array([-1.0, 0.0, 0.0]))        # eje z del escáner (corona arriba)
     marg = max(int(round(max(0.3, 2 * a.suav_mm) / (L / (n - 1)))), 2)       # extremos: el suavizado y el corte los distorsionan
@@ -188,7 +188,7 @@ def procesar(folder: Path, out_root: Path, a):
                 for fila in zip(*[np.round(tabla[k] + desplaz.get(k, 0.0), 5) for k in tabla]):
                     w.writerow(fila)
             print(f"   conducto {res['id']}: arco {res['longitud_arco_mm']} mm, cuerda {res['cuerda_mm']} mm, κmax {res['kappa_max_mm-1']} mm⁻¹, "
-                  f"Schneider3D {res['schneider_3d'].get('angulo_deg')}°, Pruett R {res['pruett_3d'].get('radio_mm')} mm / {res['pruett_3d'].get('angulo_deg')}°, avisos {res['avisos']}")
+                  f"Schneider3D {res['schneider_3d'].get('angulo_deg')}°, Pruett {[(c['radio_mm'], c['angulo_deg']) for c in res['pruett_3d']['curvas']]} (radio mm, ángulo °), avisos {res['avisos']}")
         salida["grupos"].append(gout)
     salida["cobertura_cortes_axiales"] = cobertura(solo, v, lineas)
     cb = salida["cobertura_cortes_axiales"]

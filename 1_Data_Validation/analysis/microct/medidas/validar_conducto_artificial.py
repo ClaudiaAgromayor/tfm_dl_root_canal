@@ -173,10 +173,11 @@ def evaluar(caso, a, suav):
         giro_t, _ = cm.giro_maximo(Qt, ds_t, Dk_mm=a.Dk_mm)
         err["schneider_3d_deg"] = {"verdad": sch_t.get("angulo_deg"), "medida": res["schneider_3d"].get("angulo_deg")}
         err["giro_max_Dk_deg"] = {"verdad": giro_t, "medida": res["giro_max_en_Dk"]["angulo_deg"]}
-        pru_t = cm.radio_pruett_3d(Qt, ds_t, tol_mm=a.tol_mm)
-        err["pruett_radio_mm"] = {"verdad_analitica": caso["R"], "en_linea_exacta": pru_t.get("radio_mm"),
-                                   "medida": res["pruett_3d"].get("radio_mm")}
-        err["pruett_angulo_deg"] = {"en_linea_exacta": pru_t.get("angulo_deg"), "medida": res["pruett_3d"].get("angulo_deg")}
+        pru_t = cm.curvas_pruett_3d(Qt, ds_t, tol_mm=a.tol_mm)["curvas"]
+        pru_m = res["pruett_3d"]["curvas"]
+        err["pruett_radio_mm"] = {"verdad_analitica": caso["R"], "en_linea_exacta": [c["radio_mm"] for c in pru_t],
+                                   "medida": [c["radio_mm"] for c in pru_m]}
+        err["pruett_angulo_deg"] = {"en_linea_exacta": [c["angulo_deg"] for c in pru_t], "medida": [c["angulo_deg"] for c in pru_m]}
         err["distancia_de_la_linea_central_a_la_verdad_mm"] = {
             "media": float(np.mean(cKDTree(Pt).query(Qabs)[0])), "max": float(np.max(cKDTree(Pt).query(Qabs)[0]))}
         err["avisos"] = res["avisos"]

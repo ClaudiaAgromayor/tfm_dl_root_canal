@@ -705,82 +705,121 @@ def _dist_recta(X, c, d):
     return np.linalg.norm(rel - np.outer(rel @ d, d), axis=1)
 
 
-def radio_pruett_3d(Q, ds, s_ini_mm=0.3, tramo_mm=1.0, tramo_apical_mm=1.0, tol_mm=0.1, min_curva_mm=0.6,
-                    max_rms_mm=0.1, max_dif_ang_deg=5.0):
-    """Radio y ángulo de curvatura de Pruett (Pruett, Clement y Carnes, J Endod 1997), llevados a 3D
-    (operacionalización mía; el original se mide en 2D sobre una radiografía):
-      recta 1 = tramo coronal recto (de s_ini a s_ini+tramo desde el orificio, como en angulo_schneider_3d);
-      recta 2 = tramo apical recto (el último `tramo_apical_mm` hasta el extremo apical);
-      C1 = primer punto, bajando, que se aparta de la recta 1 más de `tol_mm` (empieza la curva);
-      C2 = primer punto, subiendo desde el ápice, que se aparta de la recta 2 más de `tol_mm` (acaba la curva);
-      la parte curva (C1 → C2) se aproxima por un círculo: plano de mejor ajuste (PCA) y círculo por mínimos
-      cuadrados (Kasa) en ese plano.
-    Devuelve el radio (mm), el ángulo del arco entre los dos puntos de tangencia visto desde el centro (°; es el «ángulo de curvatura» de
-    Pruett), el ángulo entre las dos rectas (°; coincide con el anterior si el círculo es tangente a ambas), el
-    error del ajuste (RMS, mm) y dónde empieza y acaba la curva (mm desde el orificio).
-    `ajuste_fiable` = False si el círculo se aparta de la línea más de `max_rms_mm` (RMS) o si el ángulo del arco y el
-    de las rectas difieren más de `max_dif_ang_deg`: la curva no tiene la forma recta-arco-recta que supone Pruett.
-    Límite: si el conducto tiene dos curvas (en S) da una sola, la que va del tramo recto de arriba al de abajo."""
-    n = len(Q)
-    s = np.arange(n) * ds
-    L = s[-1]
-    if L < s_ini_mm + tramo_mm + tramo_apical_mm + min_curva_mm:
-        return {"radio_mm": None, "motivo": "conducto demasiado corto"}
-    a, b = int(round(s_ini_mm / ds)), int(round((s_ini_mm + tramo_mm) / ds))
-    c1, d1 = _ajuste_recta(Q[a:b + 1])
-    k2 = int(round((L - tramo_apical_mm) / ds))
-    c2, d2 = _ajuste_recta(Q[k2:])
-    fuera1 = np.flatnonzero(_dist_recta(Q[b:], c1, d1) >= tol_mm)
-    fuera2 = np.flatnonzero(_dist_recta(Q[:k2 + 1], c2, d2)[::-1] >= tol_mm)
-    angulo_rectas = angulo_entre(d1, d2)
-    if len(fuera1) == 0 or len(fuera2) == 0:
-        return {"radio_mm": None, "angulo_entre_rectas_deg": round(angulo_rectas, 2),
-                "motivo": "no se aparta de una de las rectas más de tol: conducto recto"}
-    i1 = b + int(fuera1[0])
-    i2 = k2 - int(fuera2[0])
-    # en una curva suave C1 y C2 quedan muy juntos (o se cruzan): se empieza con min_curva_mm alrededor de su punto medio
-    # y los puntos de tangencia amplían luego el tramo
-    if (i2 - i1) * ds < min_curva_mm:
-        m, h = (i1 + i2) // 2, int(np.ceil(min_curva_mm / 2 / ds))
-        i1, i2 = max(m - h, b), min(m + h, k2)
-        if (i2 - i1) * ds < min_curva_mm / 2:
-            return {"radio_mm": None, "angulo_entre_rectas_deg": round(angulo_rectas, 2),
-                    "motivo": "la curva cae dentro de los tramos rectos: no se puede separar"}
+def _arco_entre_rectas(Q, c1, d1, c2, d2, i1, i2, lo, hi, tol_mm, min_curva_mm, ds):
+    """Círculo de la parte curva entre dos rectas (c, d): ajuste inicial con Q[i1:i2], luego los puntos de tangencia
+    (pie de la perpendicular del centro a cada recta) amplían el tramo, sin salir de [lo, hi]."""
     def circulo(X):
         cen = X.mean(axis=0)
         Vt = np.linalg.svd(X - cen, full_matrices=False)[2]
-        uv = (X - cen) @ Vt[:2].T                               # coordenadas en el plano de la curva
+        uv = (X - cen) @ Vt[:2].T
         sol = np.linalg.lstsq(np.c_[2 * uv, np.ones(len(uv))], (uv ** 2).sum(axis=1), rcond=None)[0]
         R = float(np.sqrt(sol[2] + sol[:2] @ sol[:2]))
         rms = float(np.sqrt(np.mean((np.linalg.norm(uv - sol[:2], axis=1) - R) ** 2)))
         return cen + sol[:2] @ Vt[:2], R, rms, float(np.sqrt(np.mean(((X - cen) @ Vt[2]) ** 2)))
 
-    def tangencia(C, c, d):                                     # pie de la perpendicular del centro a la recta
+    def tang(C, c, d):
         return c + np.dot(C - c, d) * d
 
-    # 1) círculo con la parte que se aparta de las dos rectas; 2) los puntos de tangencia (donde el círculo toca cada
-    # recta) marcan el principio y el final reales del arco, que C1 y C2 recortan (solo se detecta la curva cuando ya
-    # se ha apartado tol_mm); 3) se vuelve a ajustar el círculo con todo el arco entre los puntos de tangencia.
+    def cerca(T):
+        return lo + int(np.argmin(np.linalg.norm(Q[lo:hi + 1] - T, axis=1)))
+
+    if (i2 - i1) * ds < min_curva_mm:                          # curva suave: se empieza alrededor de su punto medio
+        m, h = (i1 + i2) // 2, int(np.ceil(min_curva_mm / 2 / ds))
+        i1, i2 = max(m - h, lo), min(m + h, hi)
+    if i2 - i1 < 3:
+        return None
     C, R, rms, fp = circulo(Q[i1:i2 + 1])
     for _ in range(4):
-        T1, T2 = tangencia(C, c1, d1), tangencia(C, c2, d2)
-        j1 = int(np.argmin(np.linalg.norm(Q - T1, axis=1)))
-        j2 = int(np.argmin(np.linalg.norm(Q - T2, axis=1)))
-        if j2 - j1 < i2 - i1:
+        j1, j2 = cerca(tang(C, c1, d1)), cerca(tang(C, c2, d2))
+        if j2 - j1 <= i2 - i1:
             break
-        C, R, rms, fp = circulo(Q[j1:j2 + 1])
-    T1, T2 = tangencia(C, c1, d1), tangencia(C, c2, d2)
-    arco = angulo_entre(T1 - C, T2 - C)
-    j1 = int(np.argmin(np.linalg.norm(Q - T1, axis=1)))
-    j2 = int(np.argmin(np.linalg.norm(Q - T2, axis=1)))
-    # fiable = la parte curva se parece de verdad a un arco de círculo: el círculo se separa poco de la línea (rms) y
-    # el arco entre las tangencias da el mismo ángulo que las dos rectas (si no, la curva no es «recta-arco-recta»)
-    fiable = bool(rms <= max_rms_mm and abs(arco - angulo_rectas) <= max_dif_ang_deg)
-    return {"radio_mm": round(R, 3), "angulo_deg": round(arco, 2), "angulo_entre_rectas_deg": round(angulo_rectas, 2),
-            "ajuste_fiable": fiable, "rms_ajuste_mm": round(rms, 4), "fuera_del_plano_rms_mm": round(fp, 4),
-            "s_inicio_curva_mm": round(float(s[j1]), 3), "s_fin_curva_mm": round(float(s[j2]), 3),
-            "s_C1_mm": round(float(s[i1]), 3), "s_C2_mm": round(float(s[i2]), 3), "tol_mm": tol_mm,
-            "tramo_recto_coronal_mm": [s_ini_mm, s_ini_mm + tramo_mm], "tramo_recto_apical_mm": tramo_apical_mm}
+        i1, i2 = j1, j2
+        C, R, rms, fp = circulo(Q[i1:i2 + 1])
+    T1, T2 = tang(C, c1, d1), tang(C, c2, d2)
+    return {"R": R, "arco": angulo_entre(T1 - C, T2 - C), "rms": rms, "fp": fp, "j1": cerca(T1), "j2": cerca(T2)}
+
+
+def _tramos_rectos(Q, ds, recta_min_mm, giro_max_deg, h_mm=0.25):
+    """Tramos rectos de la línea central: trozos de al menos `recta_min_mm` en los que la dirección (tangente medida
+    con cuerdas de ±h_mm) no se aparta de su media más de giro_max_deg/2. Barrido voraz de arriba abajo."""
+    n = len(Q)
+    k = max(int(round(h_mm / ds)), 1)
+    T = Q[np.minimum(np.arange(n) + k, n - 1)] - Q[np.maximum(np.arange(n) - k, 0)]
+    T /= np.linalg.norm(T, axis=1, keepdims=True)
+    lim = np.cos(np.radians(giro_max_deg / 2))
+    tramos, i = [], 0
+    while i < n - 1:
+        j, suma = i, T[i].copy()
+        while j + 1 < n:
+            m = (suma + T[j + 1]) / np.linalg.norm(suma + T[j + 1])
+            if (T[i:j + 2] @ m).min() < lim:
+                break
+            j += 1
+            suma += T[j]
+        if (j - i) * ds >= recta_min_mm:
+            tramos.append([i, j])
+            i = j + 1
+        else:
+            i += 1
+    return tramos
+
+
+def curvas_pruett_3d(Q, ds, recta_min_mm=1.0, giro_recta_deg=5.0, min_ang_deg=10.0, tol_mm=0.1, min_curva_mm=0.6,
+                     max_rms_mm=0.1, max_dif_ang_deg=5.0):
+    """Curvas del conducto con su radio y ángulo de Pruett (Pruett, Clement y Carnes, J Endod 1997), en 3D y como
+    lo usan los dentistas que lo pidieron (2026-12-30): cada curva se mide respecto al TRAMO RECTO ANTERIOR a ella
+    (la primera, respecto al tramo que sale de la cámara) y al tramo recto posterior; las curvas flojas no cuentan.
+    Operacionalización mía:
+      1. TRAMO RECTO = al menos `recta_min_mm` en los que la dirección cambia como mucho `giro_recta_deg` (con los
+         valores por defecto, 5° en 1 mm: lo que se curva con un radio mayor de ~11 mm cuenta como recto);
+      2. el primer milímetro (el que sale de la cámara) es siempre la primera referencia, y si el conducto no acaba
+         en un tramo recto, el último medio milímetro hace de recta final (la última curva llega al ápice);
+      3. lo que hay entre dos tramos rectos seguidos es UNA curva; su ángulo es el que forman las rectas ajustadas a
+         esos dos tramos; si es < `min_ang_deg`, no se cuenta (curva floja);
+      4. la parte curva se aproxima por un círculo (Kasa, en el plano de mejor ajuste) que se amplía hasta los puntos
+         de tangencia con las dos rectas.
+    Por curva: radio (mm), ángulo del arco entre las tangencias (°; el «ángulo de curvatura» de Pruett), ángulo entre
+    las rectas (°), `ajuste_fiable` (rms <= max_rms_mm, los dos ángulos difieren <= max_dif_ang_deg y las
+    tangencias no se cruzan) y dónde empieza y acaba (mm desde el orificio; si `tangencias_cruzadas`, el «inicio»
+    sale después del «fin» porque el círculo no cabe entre las dos rectas, y la curva no es fiable)."""
+    n = len(Q)
+    s = np.arange(n) * ds
+    if s[-1] < 2 * recta_min_mm:
+        return {"curvas": [], "n_curvas": 0, "motivo": "conducto demasiado corto"}
+    tr = _tramos_rectos(Q, ds, recta_min_mm, giro_recta_deg)
+    k1 = int(round(recta_min_mm / ds))
+    if not tr or tr[0][0] * ds > 0.3:                          # referencia de la cámara aunque no sea recta del todo
+        tr = [[0, k1]] + [t for t in tr if t[0] > k1]
+    kf = int(round(0.5 / ds))
+    if tr[-1][1] < n - 1 - kf:
+        tr.append([n - 1 - kf, n - 1])
+    curvas = []
+    for A, B in zip(tr[:-1], tr[1:]):
+        c1, d1 = _ajuste_recta(Q[A[0]:A[1] + 1])
+        c2, d2 = _ajuste_recta(Q[B[0]:B[1] + 1])
+        ang = angulo_entre(d1, d2)
+        if ang < min_ang_deg:
+            continue
+        lo, hi = A[0], B[1]
+        seg = Q[A[1]:B[0] + 1]
+        fuera = np.flatnonzero((_dist_recta(seg, c1, d1) >= tol_mm) & (_dist_recta(seg, c2, d2) >= tol_mm))
+        i1, i2 = (A[1] + int(fuera[0]), A[1] + int(fuera[-1])) if len(fuera) else ((A[1] + B[0]) // 2,) * 2
+        r = _arco_entre_rectas(Q, c1, d1, c2, d2, i1, i2, lo, hi, tol_mm, min_curva_mm, ds)
+        if r is None:
+            continue
+        cruzadas = r["j2"] <= r["j1"]                          # el círculo no cabe entre las dos rectas
+        curvas.append({"radio_mm": round(r["R"], 3), "angulo_deg": round(r["arco"], 2), "angulo_entre_rectas_deg": round(ang, 2),
+                       "ajuste_fiable": bool(r["rms"] <= max_rms_mm and abs(r["arco"] - ang) <= max_dif_ang_deg
+                                             and not cruzadas),
+                       "tangencias_cruzadas": bool(cruzadas),
+                       "rms_ajuste_mm": round(r["rms"], 4), "fuera_del_plano_rms_mm": round(r["fp"], 4),
+                       "s_inicio_curva_mm": round(float(s[r["j1"]]), 3), "s_fin_curva_mm": round(float(s[r["j2"]]), 3),
+                       "tramo_recto_anterior_mm": [round(float(s[A[0]]), 3), round(float(s[A[1]]), 3)],
+                       "tramo_recto_posterior_mm": [round(float(s[B[0]]), 3), round(float(s[B[1]]), 3)],
+                       "llega_al_apice": bool(B[1] == n - 1 and B[0] == n - 1 - kf)})
+    return {"curvas": curvas, "n_curvas": len(curvas),
+            "parametros": {"recta_min_mm": recta_min_mm, "giro_recta_deg": giro_recta_deg, "min_ang_deg": min_ang_deg,
+                           "tol_mm": tol_mm}}
 
 
 def giro_maximo(Q, ds, Dk_mm=1.0):
