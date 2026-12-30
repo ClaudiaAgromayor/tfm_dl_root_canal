@@ -11,3 +11,13 @@ Back_up_codes_Parsec.png
 
 # Configuracion local del editor
 .vscode/
+
+# Documentos internos del proyecto: se quedan en local, no van a GitHub (decisión de Claudia, 2026-12-31)
+/docs/
+/CLAUDE.md
+/ORGANIZACION.md
+/1_Data_Validation/README.md
+/1_Data_Validation/ORGANIZACION.md
+/1_Data_Validation/docs/
+/2_UNet/README.md
+/1_Data_Validation/analysis/microct/diagnostico/README.md
