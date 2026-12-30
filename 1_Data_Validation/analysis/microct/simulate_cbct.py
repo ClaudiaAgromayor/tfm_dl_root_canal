@@ -235,7 +235,7 @@ class Simulator:
              "shade_sigma_mm": u(c["shading"]["sigma_mm"])}
         return P
 
-    def pick_start(self, tooth: Tooth, rng):
+    def pick_start(self, tooth: Tooth, rng, want_canal=False):
         """Esquina (z,y,x) del bloque (en vóxeles del µCT): centrado cerca de un vóxel de conducto, con desplazamiento.
 
         Con `crop.third_weights = [wa, wm, wc]` se sortea primero el tercio del conducto (apical, medio, coronal) con esas
@@ -254,72 +254,137 @@ class Simulator:
             if len(tooth.coords_by_third[k]):
                 pool, third = tooth.coords_by_third[k], k
         self.stats["pick_start"] += 1
-        start = None
+        start, canal = None, None                        # `canal`: bloque leído para `start` (se reutiliza en prepare)
+        ret = (lambda st: (st, canal)) if want_canal else (lambda st: st)
         for _ in range(20):
             c = pool[rng.integers(len(pool))] + rng.uniform(-jit, jit, 3)
             if third is not None and int(tooth.third_of_z(c[0])) != third:
                 continue
             start = np.round(c - n / 2).astype(int)
+            canal = None
             if empty:
-                return start
+                return ret(start)
             canal = tooth.read(tooth.canal, start, n)
             if canal.sum() * tooth.voxel ** 3 >= cr["min_canal_mm3"]:
-                return start
+                return ret(start)
         self.stats["sin_cumplir"] += 1
-        return start if start is not None else np.round(pool[0] - n / 2).astype(int)   # ningún intento mantuvo el tercio
+        if start is None:                                # ningún intento mantuvo el tercio
+            start, canal = np.round(pool[0] - n / 2).astype(int), None
+        return ret(start)
 
-    # ---- el parche
-    @torch.no_grad()
+    # ---- el parche: `prepare` (CPU: sorteos y lectura del disco) + `simulate` (GPU). Separados para que varios hilos
+    # de CPU puedan leer a la vez mientras un solo hilo usa la GPU (paralelismo sin duplicar la memoria de la GPU).
+    # Los sorteos van en el mismo orden que cuando era una sola función: el resultado es idéntico.
     def patch(self, tooth: Tooth, rng, start=None, params=None, center=False):
+        return self.simulate(tooth, self.prepare(tooth, rng, start, params, center))
+
+    def prepare(self, tooth: Tooth, rng, start=None, params=None, center=False) -> dict:
+        n = self.crop_size(tooth.voxel)
+        P = params or self.sample_params(rng, center)
+        canal = None
+        if start is None:
+            start, canal = self.pick_start(tooth, rng, want_canal=True)   # reutiliza el bloque ya leído para comprobar
+        else:
+            start = np.asarray(start)
+        seed = int(rng.integers(2 ** 31 - 1))
+        aug = None
+        if self.cfg["crop"].get("aug_xy", False) and not center:
+            flips = [ax for ax in (1, 2) if rng.random() < 0.5]
+            aug = (flips, bool(rng.random() < 0.5))
+        return {"P": P, "start": start, "seed": seed, "aug": aug,
+                "norm": tooth.read(tooth.norm, start, n),
+                "canal": canal if canal is not None else tooth.read(tooth.canal, start, n),
+                "chamber": tooth.read(tooth.chamber, start, n) if tooth.chamber is not None else None}
+
+    @torch.no_grad()
+    def simulate(self, tooth: Tooth, prep: dict):
         cfg, m = self.cfg, self.m
         n = self.crop_size(tooth.voxel)
         ex = self.exact
-        P = params or self.sample_params(rng, center)
-        start = self.pick_start(tooth, rng) if start is None else np.asarray(start)
+        P, start, aug = prep["P"], prep["start"], prep["aug"]
         gen = torch.Generator(device=DEV)
-        gen.manual_seed(int(rng.integers(2 ** 31 - 1)))
+        gen.manual_seed(prep["seed"])
         vx_in = tooth.voxel
         extent = n * vx_in
-        norm = torch.from_numpy(tooth.read(tooth.norm, start, n)).to(DEV).float()      # float16 -> GPU y convertir allí
-        canal = torch.from_numpy(tooth.read(tooth.canal, start, n)).to(DEV).float()
-        chamber = (torch.from_numpy(tooth.read(tooth.chamber, start, n)).to(DEV).float()
-                   if tooth.chamber is not None else None)
+        # los bloques llegan como arrays de numpy o ya subidos a la GPU (lectores con su propio flujo de CUDA)
+        gpu = lambda x: (x if torch.is_tensor(x) else torch.from_numpy(x)).to(DEV)
+        norm = gpu(prep["norm"]).float()                 # float16 -> GPU y convertir allí
+        # máscaras 0/1: se guardan en uint8 (un cuarto de memoria) y se pasan a float solo donde se operan
+        canal = gpu(prep["canal"])
+        chamber = gpu(prep["chamber"]) if prep["chamber"] is not None else None
+        del prep
         lab_cfg = cfg.get("labels", {})
+
+        # 6 (adelantado). etiquetas y pesos: dependen solo de las máscaras y salen a tamaño de salida (m³), así se
+        # pueden liberar norm/canal/chamber (cientos de MB cada uno a 16 µm) en cuanto se dejen de necesitar.
+        # No usan el generador aleatorio: el orden no cambia el resultado.
+        solid_b = norm > 0.5
+        soft = pool_to(canal.float(), m, ex)
+        toothf = pool_to(solid_b.float(), m, ex)
+        mode = lab_cfg.get("weight_mode", "band")
+        weight = torch.ones((m, m, m), device=DEV)
+        cham_soft = torch.zeros((m, m, m), device=DEV)
+        if chamber is not None:
+            cham_soft = pool_to(chamber.float(), m, ex)
+            if mode == "chamber":
+                weight = (cham_soft < 0.2).float()
+            elif mode == "band":
+                rb = int(round(lab_cfg.get("ignore_band_mm", 0.15) / vx_in))
+                band = (dilate_box(canal.half(), rb) & dilate_box(chamber.half(), rb)).float()
+                weight = (pool_to(band, m, ex) < 0.2).float()
+                del band
 
         # 2. grises. Lineal con aire = -1000: rho = densidad relativa a la dentina (dentina = 1)
         air = float(cfg["intensity"]["air_hu"])
         scale = P["dentin_hu"] - air
         ref = cfg["intensity"]["dentin_ref_norm"]
-        a = norm.clamp(0, 1)
-        rho = (a + P["enamel_gain"] * (norm - 1).clamp(min=0)) / ref
+        a, rho = torch.empty_like(norm), torch.empty_like(norm)
+        for z0 in range(0, n, 48):                       # por trozos: evita los temporales de volumen entero
+            nz = norm[z0:z0 + 48]
+            az = nz.clamp(0, 1)
+            a[z0:z0 + 48] = az
+            rho[z0:z0 + 48] = (az + P["enamel_gain"] * (nz - 1).clamp(min=0)) / ref
+        del norm, nz, az
         # fondo (hueso / médula / tejido blando) en malla gruesa de 64 µm y luego a 16 µm
         f = max(int(round(0.064 / vx_in)), 1)          # malla gruesa de ~64 µm (4 vóxeles con un µCT de 16 µm)
         nc = max(int(round(n / f)), 4)
         bg = P["bg_base"] + P["bg_amp"] * smooth_field(extent, P["bg_sigma_mm"], (nc, nc, nc), gen)
         bg = bg.clamp(*cfg["background"]["clip_hu"])
         if P["pdl"]:
-            solid = (norm > 0.5).float()[None, None]
+            solid = solid_b.float()[None, None]
             tooth_c = (F.avg_pool3d(solid, n // nc) if n % nc == 0 else F.adaptive_avg_pool3d(solid, nc))[0, 0]
+            del solid
             sg = P["pdl_width_mm"] / (extent / nc)
             halo = (blur(tooth_c, (sg, sg, sg)) > 0.15) & (tooth_c < 0.5)
             bg = torch.where(halo, torch.full_like(bg, P["pdl_hu"]), bg)
         bg = F.interpolate(bg[None, None], size=(n, n, n), mode="trilinear", align_corners=False)[0, 0]
         # el conducto y su borde de 3 vóxeles se rellenan con gris de pulpa. La cámara y las cavidades
         # (camara_y_cavidades.npy) también: en un paciente contienen pulpa, no "hueso con textura".
-        pulp = torch.full_like(bg, P["canal_hu"])
+        pulp = P["canal_hu"]                                    # escalar; con cámara pasa a ser un tensor
         r_rim = max(int(round(0.048 / vx_in)), 1)               # borde de 48 µm (3 vóxeles con un µCT de 16 µm)
         fill = canal
-        if chamber is not None and lab_cfg.get("chamber_fill", "pulp") == "pulp":
+        cham_pulp = chamber is not None and lab_cfg.get("chamber_fill", "pulp") == "pulp"
+        if cham_pulp:
             fill = torch.maximum(canal, chamber)
-            cham_d = dilate_box(chamber, r_rim)
-            pulp = pulp + P["chamber_offset_hu"] * cham_d       # un poco distinta del conducto, no idéntica
-            del cham_d
-        cdil = dilate_box(fill, r_rim)
+            cham_d = dilate_box(chamber.half(), r_rim)           # bool; incluida en la dilatación de `fill`
+        del chamber, canal
+        cdil = dilate_box(fill.half(), r_rim)
+        del fill
         bg = torch.where(cdil, pulp, bg)
-        del pulp, fill
-        rho = rho + (1 - a) * (bg - air) / scale
-        del bg, cdil, a
-        img16 = air + scale * rho
+        del cdil
+        if cham_pulp:
+            # en la cámara, la pulpa es un poco distinta del conducto, no idéntica (antes: un volumen `pulp` entero)
+            bg = torch.where(cham_d, float(np.float32(pulp) + np.float32(P["chamber_offset_hu"])), bg)
+            del cham_d
+        del pulp
+        bg.sub_(air)                                            # mismas operaciones y orden que antes, en el sitio
+        t = 1 - a
+        del a
+        t.mul_(bg).div_(scale)
+        del bg
+        rho.add_(t)
+        del t
+        img16 = rho.mul_(scale).add_(air)
         del rho
         # 3-4. emborronado y reducción
         img32 = F.avg_pool3d(img16[None, None], 2)[0, 0]
@@ -338,30 +403,12 @@ class Simulator:
         mult = 1 + P["shade_mult"] * smooth_field(ext_out, P["shade_sigma_mm"], (m, m, m), gen)
         add = P["shade_add_hu"] * smooth_field(ext_out, P["shade_sigma_mm"], (m, m, m), gen)
         img = (img * mult + add + noise).clamp(min=air)
-        # 6. etiqueta con la misma geometría
-        soft = pool_to(canal, m, ex)
-        toothf = pool_to((norm > 0.5).float(), m, ex)
-        # peso para la pérdida: 0 = "ignorar". weight_mode: none (todo cuenta), band (franja alrededor del
-        # orificio, donde conducto y cámara se tocan: ahí el corte es una convención de ±0.1 mm) o chamber
-        # (toda la cámara y cavidades quitadas).
-        mode = lab_cfg.get("weight_mode", "band")
-        weight = torch.ones((m, m, m), device=DEV)
-        cham_soft = torch.zeros((m, m, m), device=DEV)
-        if chamber is not None:
-            cham_soft = pool_to(chamber, m, ex)
-            if mode == "chamber":
-                weight = (cham_soft < 0.2).float()
-            elif mode == "band":
-                rb = int(round(lab_cfg.get("ignore_band_mm", 0.15) / vx_in))
-                band = (dilate_box(canal, rb) & dilate_box(chamber, rb)).float()
-                weight = (pool_to(band, m, ex) < 0.2).float()
-                del band
+        # 6. etiquetas y pesos: ya calculados arriba
         out = {"image": img, "label_soft": soft, "label": (soft >= 0.5).to(torch.uint8), "tooth": toothf,
                "weight": weight, "chamber": cham_soft}
         # aumentos en el plano xy (ejes 1 y 2); z no se toca
-        if self.cfg["crop"].get("aug_xy", False) and not center:
-            flips = [ax for ax in (1, 2) if rng.random() < 0.5]
-            swap = rng.random() < 0.5
+        if aug is not None:
+            flips, swap = aug
             for k, v in out.items():
                 if flips:
                     v = torch.flip(v, flips)

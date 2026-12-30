@@ -1,0 +1,35 @@
+# generado por buscar_parametros.py
+title: busqueda_combinada
+project_dir: D:\tfm_claudia\2_UNet\results\entrenamientos_sim
+seed: 33
+data:
+  root: D:\tfm_claudia\1_Data_Validation\results\microct
+  simulator_config: D:\tfm_claudia\1_Data_Validation\analysis\microct\simulate_cbct_config.yaml
+  batch_size: 2
+  readers: 2
+  prefetch: 2
+  holdout:
+  - Diente_52
+  val_patches: 6
+model:
+  name: CanalResUNet3D
+  init_features: 16
+  depth: 4
+  dropout: 0.0
+loss:
+  name: SoftDiceFocal
+  bce_weight: 1.0
+  dice_weight: 1.0
+  focal_weight: 1.0
+  gamma: 2.0
+optimizer:
+  name: AdamW
+  learning_rate: 0.001
+  weight_decay: 0.01
+trainer:
+  iterations: 200
+  val_every: 500
+  ckpt_every: 500
+  amp: bf16
+  channels_last: true
+  lr_schedule: cosine

@@ -580,10 +580,48 @@ def fig10(ctx, out, d0=1.0, nombre="fig10_diametros_seccion_buena.png", mitad=2.
 
 
 # ------------------------------------------------------------------------------------------ fig 11: secciones malas
+def vista_3d(a3, ctx, k, tuw, mitad_mm=1.0, ventana_mm=3.0):
+    """Dibuja en 3D (eje del diente = z, vertical) la máscara del conducto alrededor del punto k de la línea central, la
+    línea central y el plano de la sección (cuadrado de lado 2·mitad_mm, perpendicular a la línea en ese punto)."""
+    from skimage.measure import marching_cubes
+    v, Q, g = ctx["v"], ctx["Qg"], ctx["g"]["mask"]
+    T, U, W = tuw
+    p = Q[k]
+    lo = np.maximum(np.floor((p - ventana_mm) / v).astype(int), 0)
+    hi = np.minimum(np.ceil((p + ventana_mm) / v).astype(int), np.array(g.shape))
+    sub = ndi.gaussian_filter(g[lo[0]:hi[0], lo[1]:hi[1], lo[2]:hi[2]].astype(np.float32), 1.0)
+    sub = np.pad(sub, 1)
+    verts, faces, _, _ = marching_cubes(sub, 0.5, spacing=(v, v, v), step_size=2)
+    verts = verts - v + lo * v                                   # deshace el relleno y vuelve a coordenadas del recorte (mm)
+    tri = verts[faces][:, :, [2, 1, 0]]                          # (x, y, z)
+    a3.add_collection3d(Poly3DCollection(tri, facecolor=(0.55, 0.75, 0.95, 0.35), edgecolor="none"))
+    sel = np.linalg.norm(Q - p, axis=1) <= ventana_mm * 1.5
+    a3.plot(Q[sel, 2], Q[sel, 1], Q[sel, 0], color="orange", lw=2, label="línea central")
+    cuad = np.array([p + a * U[k] * mitad_mm + b * W[k] * mitad_mm for a, b in ((-1, -1), (-1, 1), (1, 1), (1, -1))])
+    a3.add_collection3d(Poly3DCollection([cuad[:, [2, 1, 0]]], facecolor=(1, 0, 0, 0.25), edgecolor="red", linewidth=1.5))
+    a3.plot([p[2]], [p[1]], [p[0]], "o", color="yellow", mec="k", ms=7, label="punto de la sección")
+    a3.set_xlim(p[2] - ventana_mm, p[2] + ventana_mm)
+    a3.set_ylim(p[1] - ventana_mm, p[1] + ventana_mm)
+    a3.set_zlim(p[0] - ventana_mm, p[0] + ventana_mm)
+    a3.set_box_aspect((1, 1, 1))
+    a3.view_init(elev=12, azim=-65)
+    a3.set_xlabel("x (mm)", labelpad=-2)
+    a3.set_ylabel("y (mm)", labelpad=-2)
+    a3.set_zlabel("z (mm)  ↑ corona", labelpad=-2)
+    a3.tick_params(labelsize=7, pad=-2)
+    a3.legend(fontsize=7, loc="upper left")
+
+
 def fig11(ejemplos, out):
-    fig, ax = plt.subplots(1, len(ejemplos), figsize=(6.2 * len(ejemplos), 6.4), squeeze=False)
-    for a_, ctx_, d0 in zip(ax[0], *zip(*ejemplos)):
-        k, sec, paso, c, _ = seccion_en(ctx_, d0)
+    n = len(ejemplos)
+    fig = plt.figure(figsize=(6.2 * n, 12.5))
+    gs = fig.add_gridspec(2, n, height_ratios=[1.0, 1.0], hspace=0.28)
+    ax = [[fig.add_subplot(gs[0, j]) for j in range(n)]]
+    ax3 = [fig.add_subplot(gs[1, j], projection="3d") for j in range(n)]
+    for a_, a3_, ctx_, d0 in zip(ax[0], ax3, *zip(*ejemplos)):
+        k, sec, paso, c, tuw = seccion_en(ctx_, d0)
+        vista_3d(a3_, ctx_, k, tuw)
+        a3_.set_title(f"Dónde está esa sección: la franja roja es el plano del corte\n(conducto en azul, ±3 mm a lo largo del diente)", fontsize=8.5)
         dd = cm.diametros_seccion(sec, c, paso)
         m = 2.0
         a_.imshow(sec, origin="lower", extent=(-m, m, -m, m), cmap="gray", vmin=0, vmax=1, interpolation="nearest")

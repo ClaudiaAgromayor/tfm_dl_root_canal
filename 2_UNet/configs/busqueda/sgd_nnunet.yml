@@ -1,0 +1,36 @@
+# generado por buscar_parametros.py
+title: busqueda_sgd_nnunet
+project_dir: D:\tfm_claudia\2_UNet\results\entrenamientos_sim
+seed: 33
+data:
+  root: D:\tfm_claudia\1_Data_Validation\results\microct
+  simulator_config: D:\tfm_claudia\1_Data_Validation\analysis\microct\simulate_cbct_config.yaml
+  batch_size: 2
+  readers: 2
+  prefetch: 2
+  holdout:
+  - Diente_52
+  val_patches: 6
+model:
+  name: CanalUNet3D
+  init_features: 16
+  depth: 4
+  dropout: 0.1
+loss:
+  name: SoftDiceBCE
+  bce_weight: 1.0
+  dice_weight: 1.0
+optimizer:
+  name: SGD
+  learning_rate: 0.01
+  weight_decay: 3.0e-05
+  momentum: 0.99
+  nesterov: true
+trainer:
+  iterations: 200
+  val_every: 500
+  ckpt_every: 500
+  amp: bf16
+  channels_last: true
+  lr_schedule: poly
+  grad_clip: 12

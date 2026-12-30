@@ -173,6 +173,10 @@ def evaluar(caso, a, suav):
         giro_t, _ = cm.giro_maximo(Qt, ds_t, Dk_mm=a.Dk_mm)
         err["schneider_3d_deg"] = {"verdad": sch_t.get("angulo_deg"), "medida": res["schneider_3d"].get("angulo_deg")}
         err["giro_max_Dk_deg"] = {"verdad": giro_t, "medida": res["giro_max_en_Dk"]["angulo_deg"]}
+        pru_t = cm.radio_pruett_3d(Qt, ds_t, tol_mm=a.tol_mm)
+        err["pruett_radio_mm"] = {"verdad_analitica": caso["R"], "en_linea_exacta": pru_t.get("radio_mm"),
+                                   "medida": res["pruett_3d"].get("radio_mm")}
+        err["pruett_angulo_deg"] = {"en_linea_exacta": pru_t.get("angulo_deg"), "medida": res["pruett_3d"].get("angulo_deg")}
         err["distancia_de_la_linea_central_a_la_verdad_mm"] = {
             "media": float(np.mean(cKDTree(Pt).query(Qabs)[0])), "max": float(np.max(cKDTree(Pt).query(Qabs)[0]))}
         err["avisos"] = res["avisos"]
@@ -208,7 +212,7 @@ def main():
                 print(f"  [{et}] longitud verdad {L['verdad']:.3f} medida {L['medida']} ({L['error_%']:+.2f} %); "
                       f"κ RMSE {e['kappa_rmse_mm-1']:.3f} mm⁻¹; línea central a {e['distancia_de_la_linea_central_a_la_verdad_mm']['media'] * 1000:.0f} µm de media "
                       f"(máx {e['distancia_de_la_linea_central_a_la_verdad_mm']['max'] * 1000:.0f}); ramas {e['n_ramas']}; "
-                      f"Schneider {e['schneider_3d_deg']}; giro {e['giro_max_Dk_deg']}")
+                      f"Schneider {e['schneider_3d_deg']}; giro {e['giro_max_Dk_deg']}; Pruett R {e['pruett_radio_mm']} ángulo {e['pruett_angulo_deg']}")
     a.out.mkdir(parents=True, exist_ok=True)
     (a.out / "validacion_conducto_artificial.json").write_text(json.dumps(salida, indent=1, ensure_ascii=False, default=float), encoding="utf-8")
     print("guardado en", a.out / "validacion_conducto_artificial.json")

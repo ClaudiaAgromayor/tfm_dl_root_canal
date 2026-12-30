@@ -203,7 +203,7 @@ def procesar(folder: Path, out_root: Path, a):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("folders", type=Path, nargs="+", help="results/microct/Diente_XX")
-    ap.add_argument("--out", type=Path, default=HERE.parents[2] / "results" / "medidas_resolucion")
+    ap.add_argument("--out", type=Path, default=HERE.parents[2] / "results" / "medidas" / "resolucion")
     ap.add_argument("--voxeles-um", type=float, nargs="+", default=[16, 32, 64, 75],
                     help="tamaños de vóxel a medir (µm); debe incluir el del µCT (16) como referencia")
     ap.add_argument("--margen-mm", type=float, default=0.5, help="margen de la caja alrededor del conducto")

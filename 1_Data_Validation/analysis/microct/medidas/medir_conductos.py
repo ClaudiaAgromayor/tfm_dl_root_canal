@@ -67,6 +67,7 @@ def medir_rama(vol, edt3, v, P0, a, z_top_mm):
     cols["d_edt_mm"] = perf["d_edt_mm"]
     cuerda = float(np.linalg.norm(Q[-1] - Q[0]))
     sch = cm.angulo_schneider_3d(Q, L / (n - 1), tol_mm=a.tol_mm)
+    pru = cm.radio_pruett_3d(Q, L / (n - 1), tol_mm=a.tol_mm)
     giro, s_giro = cm.giro_maximo(Q, L / (n - 1), Dk_mm=a.Dk_mm)
     incl = cm.angulo_entre(Q[-1] - Q[0], np.array([-1.0, 0.0, 0.0]))        # eje z del escáner (corona arriba)
     marg = max(int(round(max(0.3, 2 * a.suav_mm) / (L / (n - 1)))), 2)       # extremos: el suavizado y el corte los distorsionan
@@ -102,7 +103,7 @@ def medir_rama(vol, edt3, v, P0, a, z_top_mm):
         "cuerda_mm": _r(cuerda), "arco_entre_cuerda": _r(L / cuerda, 4),
         "kappa_max_mm-1": _r(kap[jmax]), "R_min_mm": _r(1 / kap[jmax]), "kappa_max_a_mm_del_apice": _r(d[jmax], 3),
         "kappa_mediana_mm-1": _r(np.median(kap[interior])), "kappa_p95_interior_mm-1": _r(np.percentile(kap[interior], 95)),
-        "schneider_3d": sch, "giro_max_en_Dk": {"Dk_mm": a.Dk_mm, "angulo_deg": _r(giro, 2), "a_mm_del_orificio": _r(s_giro, 3)},
+        "schneider_3d": sch, "pruett_3d": pru, "giro_max_en_Dk": {"Dk_mm": a.Dk_mm, "angulo_deg": _r(giro, 2), "a_mm_del_orificio": _r(s_giro, 3)},
         "inclinacion_cuerda_vs_z_deg": _r(incl, 2),
         "extension_apical_mm": _r(rinfo["extension_apical_mm"], 3), "puntos_con_retroceso_eliminados": _r(rinfo["fraccion_puntos_con_retroceso_eliminados"], 3), "fraccion_cortes_con_varias_secciones": _r(frac_multi, 3),
         "fraccion_cortes_con_diametro": _r(1 - sin_d, 3), "motivos_sin_diametro": motivos,
@@ -187,7 +188,7 @@ def procesar(folder: Path, out_root: Path, a):
                 for fila in zip(*[np.round(tabla[k] + desplaz.get(k, 0.0), 5) for k in tabla]):
                     w.writerow(fila)
             print(f"   conducto {res['id']}: arco {res['longitud_arco_mm']} mm, cuerda {res['cuerda_mm']} mm, κmax {res['kappa_max_mm-1']} mm⁻¹, "
-                  f"Schneider3D {res['schneider_3d'].get('angulo_deg')}°, avisos {res['avisos']}")
+                  f"Schneider3D {res['schneider_3d'].get('angulo_deg')}°, Pruett R {res['pruett_3d'].get('radio_mm')} mm / {res['pruett_3d'].get('angulo_deg')}°, avisos {res['avisos']}")
         salida["grupos"].append(gout)
     salida["cobertura_cortes_axiales"] = cobertura(solo, v, lineas)
     cb = salida["cobertura_cortes_axiales"]

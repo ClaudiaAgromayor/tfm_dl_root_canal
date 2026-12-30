@@ -167,3 +167,4 @@ results/
 checkpoints/
 datasets/MicroCT
 datasets/CBCT_75um
+datasets/MicroCT_otros

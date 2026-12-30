@@ -1,0 +1,35 @@
+# Elegida por buscar_parametros.py: variante 'combinada' (ver results/busqueda/ranking.md)
+title: sim_canal_mejor
+project_dir: ./results/entrenamientos_sim
+seed: 33
+data:
+  root: ../1_Data_Validation/results/microct
+  simulator_config: ../1_Data_Validation/analysis/microct/simulate_cbct_config.yaml
+  batch_size: 2
+  readers: 2
+  prefetch: 2
+  holdout:
+  - Diente_52
+  val_patches: 6
+model:
+  name: CanalResUNet3D
+  init_features: 16
+  depth: 4
+  dropout: 0.0
+loss:
+  name: SoftDiceFocal
+  bce_weight: 1.0
+  dice_weight: 1.0
+  focal_weight: 1.0
+  gamma: 2.0
+optimizer:
+  name: AdamW
+  learning_rate: 0.001
+  weight_decay: 0.01
+trainer:
+  iterations: 200
+  val_every: 250
+  ckpt_every: 500
+  amp: bf16
+  channels_last: true
+  lr_schedule: cosine

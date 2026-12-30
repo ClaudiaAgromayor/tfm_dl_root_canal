@@ -1,6 +1,6 @@
 """Imágenes para enseñar a una endodoncista dónde termina la máscara del conducto respecto a la punta de la raíz.
 
-Por diente genera, en results/para_isa/ (sin tocar nada de results/microct):
+Por diente genera, en results/para_isa/v1/ (sin tocar nada de results/microct):
   Diente_XX_corte.png                  dos paneles del MISMO corte longitudinal: izquierda sin marcas, derecha con la máscara
                                        `canal_solo_conducto` en color semitransparente y una flecha donde termina la máscara
   Diente_XX_corte_perpendicular.png    lo mismo en el plano perpendicular (girado 90° alrededor del eje largo)
@@ -12,7 +12,7 @@ largo (z) y pasa por el final de ese conducto; se prueba un giro cada 5° y se q
 de ese conducto. Corona arriba, corona recortada (2 mm sobre el orificio), 2 mm de margen bajo la punta de la raíz.
 Escala de grises = µCT normalizado (norm: aire 0, dentina ≈ 1). Sin texto técnico: "Diente X" y una barra de 1 mm.
 
-    python imagen_para_isa.py [--resultados results/microct] [--out results/para_isa] [--dientes Diente_35 Diente_51 Diente_52]
+    python imagen_para_isa.py [--resultados results/microct] [--out results/para_isa/v1] [--dientes Diente_35 Diente_51 Diente_52]
 
 Hace falta haber ejecutado split_canal.py (usa su info.json). La orientación izquierda/derecha del escaneo no se conoce.
 """
@@ -29,7 +29,7 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 ap = argparse.ArgumentParser()
 ap.add_argument("--resultados", type=Path, default=HERE.parents[2] / "results" / "microct")
-ap.add_argument("--out", type=Path, default=HERE.parents[2] / "results" / "para_isa")
+ap.add_argument("--out", type=Path, default=HERE.parents[2] / "results" / "para_isa" / "v1")
 ap.add_argument("--dientes", nargs="*", default=["Diente_35", "Diente_51", "Diente_52"])
 ap.add_argument("--margen-punta-mm", type=float, default=2.0)
 ap.add_argument("--sobre-orificio-mm", type=float, default=2.0, help="cuánto se deja de corona sobre el orificio")

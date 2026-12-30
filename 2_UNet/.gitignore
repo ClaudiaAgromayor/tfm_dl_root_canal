@@ -1,18 +1,15 @@
-# Datos: no van a git (pesan GB). Se copian aparte a la máquina de entrenamiento.
+# Datos: nunca van a git
 datasets/
+
+# Salidas de entrenamiento (pesos, logs, métricas): no van a git
+results/*
+!results/.keep
+*.pth
+*.pt
 
 # Entorno virtual
 .venv/
 venv/
-
-# Salidas de entrenamiento
-results/*
-!results/.keep
-checkpoints/*
-!checkpoints/.keep
-wandb/
-*.pth
-*.pt
 
 # Python
 __pycache__/

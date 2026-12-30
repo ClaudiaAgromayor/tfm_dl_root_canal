@@ -184,8 +184,9 @@ def figures(folder, norm, tooth, solo, cam, z_f, apex, crown_high, voxel):
         yc, xc = r["yx_fin_vox"]
         za, zb = max(z_tip - 40, 0), min(z_end + 160, norm.shape[0])
         h = 90
-        for j, (img, s, nm) in enumerate(((norm[za:zb, yc - h:yc + h, xc], solo[za:zb, yc - h:yc + h, xc], "sagital"),
-                                          (norm[za:zb, yc, xc - h:xc + h], solo[za:zb, yc, xc - h:xc + h], "coronal"))):
+        y0, x0 = max(yc - h, 0), max(xc - h, 0)          # si el conducto está a < h vóxeles del borde, la ventana no puede ser negativa
+        for j, (img, s, nm) in enumerate(((norm[za:zb, y0:yc + h, xc], solo[za:zb, y0:yc + h, xc], "sagital"),
+                                          (norm[za:zb, yc, x0:xc + h], solo[za:zb, yc, x0:xc + h], "coronal"))):
             a = ax[k, j]
             a.imshow(np.asarray(img, np.float32), cmap="gray", vmin=0, vmax=1.6, origin="lower", aspect="equal")
             a.contour(np.asarray(s), [0.5], colors="lime", linewidths=0.8)
@@ -200,6 +201,9 @@ def figures(folder, norm, tooth, solo, cam, z_f, apex, crown_high, voxel):
 # --------------------------------------------------------------------------------------- main
 def process(folder: Path, a_c, sostenido_mm, root_min_mm2, lumen_radius_mm, min_piece_mm3=0.005, gap_mm=0.13, apical_zone_mm=2.0):
     info = json.loads((folder / "info.json").read_text())
+    if "recorte_corona" in info:                          # sin corona no se puede orientar el diente
+        raise SystemExit(f"{folder.name} tiene la corona recortada (recortar_corona.py): rehazlo antes con "
+                         "preprocess_microct.py --force y luego split_canal.py y recortar_corona.py")
     v = float(info["voxel_mm"])
     src = folder / NAMES["completo"]
     if not src.exists():

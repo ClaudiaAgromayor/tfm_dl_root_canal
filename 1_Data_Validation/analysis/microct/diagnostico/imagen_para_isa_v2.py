@@ -1,6 +1,6 @@
 """Imágenes para Isa, versión 2: cortes en los que se ve cada conducto entero, de la entrada al final.
 
-NO sustituye a `imagen_para_isa.py` (esa versión sigue generando results/para_isa/). Esta escribe en results/para_isa_v2/.
+NO sustituye a `imagen_para_isa.py` (esa versión sigue generando results/para_isa/v1/). Esta escribe en results/para_isa/v2/.
 
 Qué cambia respecto a la versión 1 (en la 1 el plano se elegía solo por la máscara de la "raíz" del conducto más largo y el corte
 perpendicular era simplemente el primero girado 90°, así que en el 35 casi no tocaba conducto):
@@ -28,7 +28,7 @@ perpendicular era simplemente el primero girado 90°, así que en el 35 casi no 
 
 Los píxeles de un conducto = píxeles del plano (1 píxel = 1 vóxel de 16 µm) cuyo vóxel más cercano pertenece a ese conducto.
 
-    python imagen_para_isa_v2.py [--resultados results/microct] [--out results/para_isa_v2] [--antiguo results/para_isa]
+    python imagen_para_isa_v2.py [--resultados results/microct] [--out results/para_isa/v2] [--antiguo results/para_isa/v1]
 """
 import argparse
 import json
@@ -44,8 +44,8 @@ import scipy.ndimage as ndi
 HERE = Path(__file__).resolve().parent
 ap = argparse.ArgumentParser()
 ap.add_argument("--resultados", type=Path, default=HERE.parents[2] / "results" / "microct")
-ap.add_argument("--out", type=Path, default=HERE.parents[2] / "results" / "para_isa_v2")
-ap.add_argument("--antiguo", type=Path, default=HERE.parents[2] / "results" / "para_isa",
+ap.add_argument("--out", type=Path, default=HERE.parents[2] / "results" / "para_isa" / "v2")
+ap.add_argument("--antiguo", type=Path, default=HERE.parents[2] / "results" / "para_isa" / "v1",
                 help="carpeta de la versión 1 (se lee distancias.json para reconstruir sus planos)")
 ap.add_argument("--dientes", nargs="*", default=["Diente_35", "Diente_51", "Diente_52"])
 ap.add_argument("--paso-angulo", type=float, default=2.0)

@@ -53,7 +53,7 @@ Public CBCT data sets are not used to learn the canals (their voxels are 4× coa
 │   │   └── medidas/          canal measurements: centreline, length, curvature, angles, diameters
 │   ├── analysis/cbct_real/   script that orders and renames the real CBCT volumes
 │   └── analysis/...          earlier analysis of the Pulpy3D data set (legacy, see below)
-├── 2_UNet/                   training framework (UNet, Attention UNet, ...) and the new simulated-CBCT training
+├── 2_UNet/                   training and comparison of canal-segmentation models on simulated CBCT
 ├── docs/                     documentation (Spanish): GUIA, PROYECTO, MEDICION, LITERATURA
 ├── CLAUDE.md                 working rules and project state for Claude Code
 ├── .gitignore
@@ -62,7 +62,7 @@ Public CBCT data sets are not used to learn the canals (their voxels are 4× coa
 
 > Only the code is versioned. Data, model weights, results, virtual environments and personal documents (papers, meeting notes, reports) are kept locally and excluded through `.gitignore`.
 
-**Legacy.** The scripts under `1_Data_Validation/analysis/` (except `microct/`) and the configs in `2_UNet/` were written for the Pulpy3D CBCT data set (0.3 mm voxel). The project **no longer uses Pulpy3D data**: that code is kept for reference, and the training framework will be adapted to the µCT-based data.
+**Legacy.** The scripts under `1_Data_Validation/analysis/` (except `microct/` and `cbct_real/`) were written for the Pulpy3D CBCT data set (0.3 mm voxel). The project **no longer uses Pulpy3D data**: that code is kept for reference. The Pulpy3D training framework that used to live in `2_UNet/` was removed on 2026-12-29 (still in git history).
 
 ### [`1_Data_Validation/analysis/microct/`](1_Data_Validation/analysis/microct/)
 
@@ -87,12 +87,15 @@ All in Spanish, in [`docs/`](docs/). Each fact lives in a single document:
 | [`docs/GUIA.md`](docs/GUIA.md) | **User manual**: the problem in five lines, data flow, folder map, every script and how to run it, output files, how to repeat everything with a new tooth, FAQ, glossary. **Start here.** |
 | [`docs/PROYECTO.md`](docs/PROYECTO.md) | **Technical notebook**: every step done and why, numbers, findings, limits, intended final use (whole CBCT → canals of tooth 36/46 only), what is missing, open questions, change log. |
 | [`docs/MEDICION.md`](docs/MEDICION.md) | **How length, curvature, angles and diameters are measured**, explained from scratch with figures and code; validation error; results on the 3 µCT; what is left to measure. |
+| [`docs/ENTRENAMIENTO.md`](docs/ENTRENAMIENTO.md) | **Training and results**: data split, what was trained and why, model comparison, parameter search, figures, limits, what is left. |
+| [`docs/ACELERACION_SIMULADOR.md`](docs/ACELERACION_SIMULADOR.md) | How training went from ~17 s to under 1 s per iteration, and GPU memory limits. |
 | [`docs/LITERATURA.md`](docs/LITERATURA.md) | Summary of the 10 papers reviewed and what can be reused. |
+| [`docs/REUNION_DENTISTAS.md`](docs/REUNION_DENTISTAS.md) | Questions for the dentists' meeting, with figures, and how to demo the interactive 3D viewer (`1_Data_Validation/analysis/microct/visor/`). |
 | [`CLAUDE.md`](CLAUDE.md) | Working rules and one-page project state for Claude Code. |
 
 ### [`2_UNet/`](2_UNet/) — Segmentation training
 
-3D UNet, Attention UNet and variants (UNETR, VNet, multi-head). Details: [`README.md`](2_UNet/README.md) (in Spanish).
+Training on simulated CBCT (`train_sim.py`), cross-validated model comparison by tooth (`comparar_modelos.py`: Otsu threshold, 3D U-Net, Attention U-Net, U-Net + clDice, nnU-Net) and a test on a real CBCT (`prueba_cbct_isa.py`). Details: [`README.md`](2_UNet/README.md) (in Spanish).
 
 ## Data
 

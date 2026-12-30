@@ -93,6 +93,46 @@ def largest_component(mask: np.ndarray) -> np.ndarray:
     return lab == (1 + int(np.argmax(sizes)))
 
 
+def separate_attached(tooth: np.ndarray, voxel_mm: float, sep_mm: float, factor: int = 4,
+                      min_mm3: float = 1.0):
+    """Quita del diente un objeto pegado por un puente fino (p. ej. un trozo de hueso esponjoso adherido al diente 21).
+
+    Se trabaja a vóxel·factor (64 µm con factor 4; un bloque es diente si lo es la mayoría de sus vóxeles) para que
+    sea rápido. La máscara se «adelgaza» r = ceil(sep_mm / vóxel grueso) vóxeles (erosión): el puente desaparece y
+    el objeto pegado queda como pieza aparte («núcleo», >= min_mm3; la mayor pieza es el diente). Se reconstruye:
+      - cuerpo del diente = su núcleo engordado r + 1 dentro de la máscara (lo grueso del diente);
+      - objeto pegado = sus núcleos engordados r + 1, más todo lo fino (lo que no es cuerpo del diente) que esté
+        conectado a ellos: las trabéculas del hueso que la erosión borró.
+    Las partes finas del diente (bordes, ápice) solo se quitan si tocan el objeto pegado sin pasar por el cuerpo.
+    Devuelve (diente sin lo pegado, volumen quitado en mm³).
+    """
+    f = factor
+    nz, ny, nx = (s // f * f for s in tooth.shape)
+    coarse = np.zeros((nz // f, ny // f, nx // f), bool)
+    for k in range(nz // f):                        # mayoría por bloque, por losas (no dobla la RAM)
+        coarse[k] = tooth[k * f:(k + 1) * f, :ny, :nx].reshape(f, ny // f, f, nx // f, f).mean(axis=(0, 2, 4)) >= 0.5
+    r = max(1, int(np.ceil(sep_mm / (voxel_mm * f))))
+    lab, n = ndi.label(ndi.binary_erosion(coarse, iterations=r))
+    if n < 2:
+        return tooth, 0.0
+    sizes = np.bincount(lab.ravel())[1:] * (voxel_mm * f) ** 3
+    main = 1 + int(np.argmax(sizes))
+    other = np.flatnonzero(sizes >= min_mm3) + 1
+    other = other[other != main]
+    if len(other) == 0:
+        return tooth, 0.0
+    body = ndi.binary_dilation(lab == main, iterations=r + 1) & coarse
+    seed = ndi.binary_dilation(np.isin(lab, other), iterations=r + 1) & coarse & ~body
+    thin_lab, _ = ndi.label(coarse & ~body)
+    ids = np.unique(thin_lab[seed])
+    attached = np.isin(thin_lab, ids[ids > 0])
+    attached = ndi.binary_dilation(attached) & ~body          # +1 bloque: los bordes del objeto que no eran mayoría
+    full = np.zeros(tooth.shape, bool)
+    full[:nz, :ny, :nx] = attached.repeat(f, 0).repeat(f, 1).repeat(f, 2)
+    removed = tooth & full
+    return tooth & ~full, float(removed.sum() * voxel_mm ** 3)
+
+
 def remove_specks(cavity: np.ndarray, voxel_mm: float, min_piece_mm3: float) -> np.ndarray:
     """Quita las motas de ruido: piezas 3D de menos de min_piece_mm3 (huecos de 1-10 vóxeles).
 
@@ -109,8 +149,10 @@ def remove_specks(cavity: np.ndarray, voxel_mm: float, min_piece_mm3: float) -> 
 
 def canal_mask(norm: np.ndarray, voxel_mm: float, thr: float = 0.5, min_mm3: float = 0.05,
                min_len_mm: float = 1.5, gap_mm: float = 0.13, min_piece_mm3: float = 0.005,
-               min_thick_mm: float = 0.05):
+               min_thick_mm: float = 0.05, separar_pegados_mm: float = 0.0):
     """Canal = hueco encerrado por el diente en los cortes axiales.
+    0. (Solo si separar_pegados_mm > 0) se quita del diente lo que cuelga de él por un puente fino
+       (separate_attached), p. ej. hueso esponjoso pegado: si no, sus huecos cuentan como conducto.
 
     1. Se quitan las motas de ruido (remove_specks).
     2. Se unen los trozos separados por menos de gap_mm en z. A resolución fina el conducto puede
@@ -122,9 +164,12 @@ def canal_mask(norm: np.ndarray, voxel_mm: float, thr: float = 0.5, min_mm3: flo
        ápice, pero eso lo mide el grupo entero, no cada trozo; el borde de una caries son rayas
        de 1-2 vóxeles. El grosor está pensado para vóxel <= 32 µm (a 64 µm una raya de 1 vóxel
        ya mide 0.064 mm).
-    Devuelve (máscara uint8, diente bool, componentes conservados, grupos descartados).
+    Devuelve (máscara uint8, diente bool, componentes conservados, grupos descartados, mm³ quitados en el paso 0).
     """
     tooth = largest_component(norm > thr)
+    quitado_mm3 = 0.0
+    if separar_pegados_mm > 0:
+        tooth, quitado_mm3 = separate_attached(tooth, voxel_mm, separar_pegados_mm)
     filled = np.stack([ndi.binary_fill_holes(s) for s in tooth])      # corte a corte (eje z)
     cavity = remove_specks(filled & ~tooth, voxel_mm, min_piece_mm3)
     g = int(round(gap_mm / voxel_mm))
@@ -132,7 +177,7 @@ def canal_mask(norm: np.ndarray, voxel_mm: float, thr: float = 0.5, min_mm3: flo
     joined = ndi.binary_dilation(cavity, structure=np.ones((2 * g + 1, 1, 1), bool)) if g > 0 else cavity
     lab, n = ndi.label(joined)
     if n == 0:
-        return np.zeros_like(cavity, np.uint8), tooth, [], []
+        return np.zeros_like(cavity, np.uint8), tooth, [], [], quitado_mm3
     vol_mm3 = ndi.sum(cavity, lab, range(1, n + 1)) * voxel_mm ** 3
     boxes = ndi.find_objects(lab)
     len_mm = np.array([(b[0].stop - b[0].start - 2 * g) * voxel_mm for b in boxes])
@@ -150,7 +195,7 @@ def canal_mask(norm: np.ndarray, voxel_mm: float, thr: float = 0.5, min_mm3: flo
             ok[i] = True
             comps.append(row)
     keep = np.isin(lab, 1 + np.flatnonzero(ok)) & cavity
-    return keep.astype(np.uint8), tooth, comps, dropped
+    return keep.astype(np.uint8), tooth, comps, dropped, quitado_mm3
 
 
 # ------------------------------------------------------------------------------- QC
@@ -219,7 +264,7 @@ def guard_overwrite(out: Path, downsample: int, force: bool):
 
 def process(folder: Path, out_root, downsample: int, thr: float, min_mm3: float,
             min_len_mm: float, gap_mm: float = 0.13, min_piece_mm3: float = 0.005,
-            min_thick_mm: float = 0.05, force: bool = False):
+            min_thick_mm: float = 0.05, force: bool = False, separar_pegados_mm: float = 0.0):
     vol, voxel = open_volume(folder)
     out_root = default_out_root(voxel, downsample) if out_root is None else out_root
     guard_overwrite(out_root / folder.name, downsample, force)      # antes de gastar minutos de cálculo
@@ -227,8 +272,8 @@ def process(folder: Path, out_root, downsample: int, thr: float, min_mm3: float,
     vox = voxel * downsample
     anchors = normalization_anchors(vol_ds)
     norm = normalize(vol_ds, anchors)
-    canal, tooth, comps, dropped = canal_mask(norm, vox, thr, min_mm3, min_len_mm, gap_mm,
-                                              min_piece_mm3, min_thick_mm)
+    canal, tooth, comps, dropped, quitado = canal_mask(norm, vox, thr, min_mm3, min_len_mm, gap_mm,
+                                                       min_piece_mm3, min_thick_mm, separar_pegados_mm)
 
     n = len(comps)
     out = out_root / folder.name
@@ -243,7 +288,10 @@ def process(folder: Path, out_root, downsample: int, thr: float, min_mm3: float,
             "descartados_por_delgados": dropped,
             "parametros": {"downsample": downsample, "thr": thr, "min_mm3": min_mm3,
                            "min_len_mm": min_len_mm, "gap_mm": gap_mm,
-                           "min_piece_mm3": min_piece_mm3, "min_thick_mm": min_thick_mm}}
+                           "min_piece_mm3": min_piece_mm3, "min_thick_mm": min_thick_mm,
+                           "separar_pegados_mm": separar_pegados_mm}}
+    if separar_pegados_mm > 0:
+        info["pegado_quitado_mm3"] = round(quitado, 3)
     (out / "info.json").write_text(json.dumps(info, indent=2))
     qc_figure(norm, canal, out / "qc.png")
     qc_sections(norm, canal, out / "qc_sagital_coronal.png")
@@ -270,7 +318,10 @@ if __name__ == "__main__":
     ap.add_argument("--out", type=Path, default=None,
                     help="raíz de salida; por defecto 1_Data_Validation/results/microct (16 µm) o microct_<µm>um")
     ap.add_argument("--force", action="store_true", help="permite sobrescribir una carpeta con etiquetas separadas")
+    ap.add_argument("--separar-pegados-mm", type=float, default=0.0,
+                    help="0 = no (por defecto). >0: quita del diente lo pegado por un puente más fino que ~2x esto, p. ej. hueso "
+                         "esponjoso adherido (se usó 0.13 en el diente 21)")
     a = ap.parse_args()
     for f in (sorted(p for p in a.path.iterdir() if p.is_dir()) if a.all else [a.path]):
         process(f, a.out, a.downsample, a.thr, a.min_mm3, a.min_len_mm, a.gap_mm, a.min_piece_mm3,
-                a.min_thick_mm, a.force)
+                a.min_thick_mm, a.force, a.separar_pegados_mm)

@@ -693,6 +693,96 @@ def angulo_schneider_3d(Q, ds, s_ini_mm=0.3, tramo_mm=1.0, tol_mm=0.1):
             "tramo_recto_mm": [s_ini_mm, s_ini_mm + tramo_mm]}
 
 
+def _ajuste_recta(X):
+    """Recta por mínimos cuadrados (PCA) de los puntos X: (punto medio, dirección unitaria del primero al último)."""
+    c = X.mean(axis=0)
+    d = np.linalg.svd(X - c, full_matrices=False)[2][0]
+    return c, d if np.dot(X[-1] - X[0], d) >= 0 else -d
+
+
+def _dist_recta(X, c, d):
+    rel = X - c
+    return np.linalg.norm(rel - np.outer(rel @ d, d), axis=1)
+
+
+def radio_pruett_3d(Q, ds, s_ini_mm=0.3, tramo_mm=1.0, tramo_apical_mm=1.0, tol_mm=0.1, min_curva_mm=0.6,
+                    max_rms_mm=0.1, max_dif_ang_deg=5.0):
+    """Radio y ángulo de curvatura de Pruett (Pruett, Clement y Carnes, J Endod 1997), llevados a 3D
+    (operacionalización mía; el original se mide en 2D sobre una radiografía):
+      recta 1 = tramo coronal recto (de s_ini a s_ini+tramo desde el orificio, como en angulo_schneider_3d);
+      recta 2 = tramo apical recto (el último `tramo_apical_mm` hasta el extremo apical);
+      C1 = primer punto, bajando, que se aparta de la recta 1 más de `tol_mm` (empieza la curva);
+      C2 = primer punto, subiendo desde el ápice, que se aparta de la recta 2 más de `tol_mm` (acaba la curva);
+      la parte curva (C1 → C2) se aproxima por un círculo: plano de mejor ajuste (PCA) y círculo por mínimos
+      cuadrados (Kasa) en ese plano.
+    Devuelve el radio (mm), el ángulo del arco entre los dos puntos de tangencia visto desde el centro (°; es el «ángulo de curvatura» de
+    Pruett), el ángulo entre las dos rectas (°; coincide con el anterior si el círculo es tangente a ambas), el
+    error del ajuste (RMS, mm) y dónde empieza y acaba la curva (mm desde el orificio).
+    `ajuste_fiable` = False si el círculo se aparta de la línea más de `max_rms_mm` (RMS) o si el ángulo del arco y el
+    de las rectas difieren más de `max_dif_ang_deg`: la curva no tiene la forma recta-arco-recta que supone Pruett.
+    Límite: si el conducto tiene dos curvas (en S) da una sola, la que va del tramo recto de arriba al de abajo."""
+    n = len(Q)
+    s = np.arange(n) * ds
+    L = s[-1]
+    if L < s_ini_mm + tramo_mm + tramo_apical_mm + min_curva_mm:
+        return {"radio_mm": None, "motivo": "conducto demasiado corto"}
+    a, b = int(round(s_ini_mm / ds)), int(round((s_ini_mm + tramo_mm) / ds))
+    c1, d1 = _ajuste_recta(Q[a:b + 1])
+    k2 = int(round((L - tramo_apical_mm) / ds))
+    c2, d2 = _ajuste_recta(Q[k2:])
+    fuera1 = np.flatnonzero(_dist_recta(Q[b:], c1, d1) >= tol_mm)
+    fuera2 = np.flatnonzero(_dist_recta(Q[:k2 + 1], c2, d2)[::-1] >= tol_mm)
+    angulo_rectas = angulo_entre(d1, d2)
+    if len(fuera1) == 0 or len(fuera2) == 0:
+        return {"radio_mm": None, "angulo_entre_rectas_deg": round(angulo_rectas, 2),
+                "motivo": "no se aparta de una de las rectas más de tol: conducto recto"}
+    i1 = b + int(fuera1[0])
+    i2 = k2 - int(fuera2[0])
+    # en una curva suave C1 y C2 quedan muy juntos (o se cruzan): se empieza con min_curva_mm alrededor de su punto medio
+    # y los puntos de tangencia amplían luego el tramo
+    if (i2 - i1) * ds < min_curva_mm:
+        m, h = (i1 + i2) // 2, int(np.ceil(min_curva_mm / 2 / ds))
+        i1, i2 = max(m - h, b), min(m + h, k2)
+        if (i2 - i1) * ds < min_curva_mm / 2:
+            return {"radio_mm": None, "angulo_entre_rectas_deg": round(angulo_rectas, 2),
+                    "motivo": "la curva cae dentro de los tramos rectos: no se puede separar"}
+    def circulo(X):
+        cen = X.mean(axis=0)
+        Vt = np.linalg.svd(X - cen, full_matrices=False)[2]
+        uv = (X - cen) @ Vt[:2].T                               # coordenadas en el plano de la curva
+        sol = np.linalg.lstsq(np.c_[2 * uv, np.ones(len(uv))], (uv ** 2).sum(axis=1), rcond=None)[0]
+        R = float(np.sqrt(sol[2] + sol[:2] @ sol[:2]))
+        rms = float(np.sqrt(np.mean((np.linalg.norm(uv - sol[:2], axis=1) - R) ** 2)))
+        return cen + sol[:2] @ Vt[:2], R, rms, float(np.sqrt(np.mean(((X - cen) @ Vt[2]) ** 2)))
+
+    def tangencia(C, c, d):                                     # pie de la perpendicular del centro a la recta
+        return c + np.dot(C - c, d) * d
+
+    # 1) círculo con la parte que se aparta de las dos rectas; 2) los puntos de tangencia (donde el círculo toca cada
+    # recta) marcan el principio y el final reales del arco, que C1 y C2 recortan (solo se detecta la curva cuando ya
+    # se ha apartado tol_mm); 3) se vuelve a ajustar el círculo con todo el arco entre los puntos de tangencia.
+    C, R, rms, fp = circulo(Q[i1:i2 + 1])
+    for _ in range(4):
+        T1, T2 = tangencia(C, c1, d1), tangencia(C, c2, d2)
+        j1 = int(np.argmin(np.linalg.norm(Q - T1, axis=1)))
+        j2 = int(np.argmin(np.linalg.norm(Q - T2, axis=1)))
+        if j2 - j1 < i2 - i1:
+            break
+        C, R, rms, fp = circulo(Q[j1:j2 + 1])
+    T1, T2 = tangencia(C, c1, d1), tangencia(C, c2, d2)
+    arco = angulo_entre(T1 - C, T2 - C)
+    j1 = int(np.argmin(np.linalg.norm(Q - T1, axis=1)))
+    j2 = int(np.argmin(np.linalg.norm(Q - T2, axis=1)))
+    # fiable = la parte curva se parece de verdad a un arco de círculo: el círculo se separa poco de la línea (rms) y
+    # el arco entre las tangencias da el mismo ángulo que las dos rectas (si no, la curva no es «recta-arco-recta»)
+    fiable = bool(rms <= max_rms_mm and abs(arco - angulo_rectas) <= max_dif_ang_deg)
+    return {"radio_mm": round(R, 3), "angulo_deg": round(arco, 2), "angulo_entre_rectas_deg": round(angulo_rectas, 2),
+            "ajuste_fiable": fiable, "rms_ajuste_mm": round(rms, 4), "fuera_del_plano_rms_mm": round(fp, 4),
+            "s_inicio_curva_mm": round(float(s[j1]), 3), "s_fin_curva_mm": round(float(s[j2]), 3),
+            "s_C1_mm": round(float(s[i1]), 3), "s_C2_mm": round(float(s[i2]), 3), "tol_mm": tol_mm,
+            "tramo_recto_coronal_mm": [s_ini_mm, s_ini_mm + tramo_mm], "tramo_recto_apical_mm": tramo_apical_mm}
+
+
 def giro_maximo(Q, ds, Dk_mm=1.0):
     """Giro máximo entre dos cuerdas de longitud Dk (estilo Chen / Česaitienė): ángulo entre Q(s)-Q(s-Dk) y
     Q(s+Dk)-Q(s). Devuelve (ángulo máximo °, s del máximo en mm desde el orificio)."""

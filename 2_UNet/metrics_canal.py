@@ -20,6 +20,13 @@ def dice(pred, gt, eps=1e-8):
     return float(2 * (pred & gt).sum() / (s + eps)) if s > 0 else float("nan")
 
 
+def jaccard(pred, gt, eps=1e-8):
+    """IoU = |A∩B| / |A∪B| (= Dice/(2-Dice): ordena igual que el Dice, pero castiga más los fallos)."""
+    pred, gt = pred.astype(bool), gt.astype(bool)
+    u = (pred | gt).sum()
+    return float((pred & gt).sum() / (u + eps)) if u > 0 else float("nan")
+
+
 def hd95(pred, gt, voxel_mm):
     """HD95 en mm; NaN si falta alguna de las dos máscaras (no se inventa un valor)."""
     pred, gt = pred.astype(bool), gt.astype(bool)
@@ -51,9 +58,9 @@ def metrics_by_thirds(pred, gt, thirds, voxel_mm):
     for k, name in enumerate(THIRDS):
         sel = thirds == k
         if not sel.any():
-            out[name] = {"dice": float("nan"), "hd95_mm": float("nan"), "n_gt": 0}
+            out[name] = {"dice": float("nan"), "jaccard": float("nan"), "hd95_mm": float("nan"), "n_gt": 0}
             continue
         p, g = pred[sel], gt[sel]
-        out[name] = {"dice": dice(p, g), "hd95_mm": hd95(p, g, voxel_mm), "n_gt": int(g.sum())}
-    out["total"] = {"dice": dice(pred, gt), "hd95_mm": hd95(pred, gt, voxel_mm), "n_gt": int(gt.sum())}
+        out[name] = {"dice": dice(p, g), "jaccard": jaccard(p, g), "hd95_mm": hd95(p, g, voxel_mm), "n_gt": int(g.sum())}
+    out["total"] = {"dice": dice(pred, gt), "jaccard": jaccard(pred, gt), "hd95_mm": hd95(pred, gt, voxel_mm), "n_gt": int(gt.sum())}
     return out
