@@ -21,3 +21,7 @@ Back_up_codes_Parsec.png
 /1_Data_Validation/docs/
 /2_UNet/README.md
 /1_Data_Validation/analysis/microct/diagnostico/README.md
+
+# Documentos sueltos en la carpeta principal (anexos, cláusulas, etc.): nunca a GitHub
+/*.docx
+/*.pdf
